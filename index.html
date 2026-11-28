@@ -18,7 +18,7 @@
         <button id="tourBtn" aria-pressed="true" title="Turn the automatic shape tour on or off"><span id="tourLabel">Tour</span><i id="tourBar"></i></button>
         <div class="tools">
           <button id="eqBtn" title="Equations and live parameters" aria-expanded="false">∑</button>
-          <button id="palBtn" title="Change palette">◐</button>
+          <button id="palBtn" title="Colour" aria-expanded="false" aria-controls="palPop"><i id="palDot"></i></button>
         </div>
       </header>
 
@@ -28,6 +28,8 @@
         <dl id="eqParams"></dl>
         <p id="eqNote"></p>
       </aside>
+
+      <div id="palPop" role="group" aria-label="Colours" hidden></div>
 
       <p id="hint">Tap anywhere to add chaos · drag to rotate</p>
 

@@ -112,3 +112,15 @@ footer { display: flex; flex-direction: column; gap: 10px; align-items: center; 
 #ui > * { transition: opacity 1.2s ease; }
 #ui.idle > * { opacity: 0; pointer-events: none !important; }
 #ui.idle #text, #ui.idle button, #ui.idle input, #ui.idle nav { pointer-events: none; }
+
+/* colour picker: the button shows the current colour, the popover holds six colours and Rainbow */
+#palDot { display: block; width: 18px; height: 18px; margin: auto; border-radius: 50%; }
+.rainbow { background: conic-gradient(#ff2a2a, #ff7a00, #ffd400, #22e05a, #2f6bff, #9b3dff, #ff2a2a) !important; }
+#palPop {
+  position: absolute; top: 64px; right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px;
+  background: var(--glass); border: 1px solid var(--line); border-radius: 999px; padding: 8px;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+#palPop[hidden] { display: none; }
+#palPop .swatch { width: 30px; height: 30px; padding: 0; border: 2px solid transparent; }
+#palPop .swatch[aria-pressed="true"] { border-color: #fff; }

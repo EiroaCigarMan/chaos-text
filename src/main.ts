@@ -60,18 +60,27 @@ composer.addPass(afterimage);
 composer.addPass(new OutputPass());
 
 // ---------- palettes ----------
-const PALETTES = [
-  { name: "Ember", c: ["#d2304a", "#ff6a1a", "#fff1b8"] },
-  { name: "Aurora", c: ["#2f6bff", "#14c9b5", "#d9ff7a"] },
-  { name: "Neon", c: ["#8a4dff", "#f72585", "#7df9ff"] },
-  // the visible spectrum: slow particles red, fast ones violet
-  { name: "Rainbow", c: ["#ff0000", "#00ff00", "#8b00ff"], rainbow: true },
+// Six single colours, or Rainbow, which steps through them every 7 s.
+// Speed is shown as shades of the current colour: slow is deep, fast is near white.
+const COLOURS = [
+  { name: "Red", hex: "#ff2a2a" },
+  { name: "Orange", hex: "#ff7a00" },
+  { name: "Yellow", hex: "#ffd400" },
+  { name: "Green", hex: "#22e05a" },
+  { name: "Blue", hex: "#2f6bff" },
+  { name: "Purple", hex: "#9b3dff" },
 ];
-let paletteIdx = Number(localStorage.getItem("chaos-text:palette") ?? 0) % PALETTES.length;
+const PALETTES: { name: string; hex?: string }[] = [...COLOURS, { name: "Rainbow" }];
+const RAINBOW_STEP_MS = 7000;
+const WAVE_MS = 1500; // the last 1.5 s of each step: the next colour speckles in, particle by particle
+const storedPal = PALETTES.findIndex((p) => p.name === localStorage.getItem("chaos-text:colour"));
+let paletteIdx = storedPal >= 0 ? storedPal : PALETTES.length - 1;
 
 // ---------- particle material ----------
 const vert = /* glsl */ `
   attribute float aSpeed;
+  attribute float aRand;
+  varying float vOrder;
   uniform float uSize;
   uniform float uScale;
   varying float vSpeed;
@@ -80,22 +89,21 @@ const vert = /* glsl */ `
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
     gl_PointSize = max(1.5, uSize * uScale / -mv.z);
+    vOrder = aRand;
   }`;
 const frag = /* glsl */ `
-  uniform vec3 uC0; uniform vec3 uC1; uniform vec3 uC2;
+  uniform vec3 uFrom; uniform vec3 uTo; uniform float uWave;
   uniform float uAlpha;
-  uniform float uRainbow;
   varying float vSpeed;
-  vec3 hue(float h) {
-    return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
-  }
+  varying float vOrder;
   void main() {
     float d = length(gl_PointCoord - 0.5);
     float a = smoothstep(0.5, 0.0, d);
-    vec3 col = mix(uC0, uC1, smoothstep(0.0, 0.45, vSpeed));
-    col = mix(col, uC2, smoothstep(0.45, 1.0, vSpeed));
-    // red (hue 0) through orange, yellow, green, blue, indigo to violet (hue 0.78)
-    col = mix(col, hue(clamp(vSpeed, 0.0, 1.0) * 0.78), uRainbow);
+    // speckle: each particle switches at its own random moment, so the colours mix like dye
+    float w = clamp((uWave * 1.15 - vOrder) / 0.15, 0.0, 1.0);
+    vec3 base = mix(uFrom, uTo, w * w * (3.0 - 2.0 * w));
+    vec3 col = mix(base * 0.28, base, smoothstep(0.0, 0.45, vSpeed));
+    col = mix(col, mix(base, vec3(1.0), 0.7), smoothstep(0.45, 1.0, vSpeed));
     gl_FragColor = vec4(col * a * uAlpha, a * uAlpha);
   }`;
 
@@ -107,10 +115,9 @@ function makeMaterial(size: number, alpha: number) {
       uSize: { value: size },
       uScale: { value: 1 },
       uAlpha: { value: alpha },
-      uRainbow: { value: 0 },
-      uC0: { value: new THREE.Color() },
-      uC1: { value: new THREE.Color() },
-      uC2: { value: new THREE.Color() },
+      uFrom: { value: new THREE.Color() },
+      uTo: { value: new THREE.Color() },
+      uWave: { value: 0 },
     },
     transparent: true,
     depthWrite: false,
@@ -150,22 +157,71 @@ const twinGeo = new THREE.BufferGeometry();
 twinGeo.setAttribute("position", new THREE.BufferAttribute(twinDisp, 3).setUsage(THREE.DynamicDrawUsage));
 twinGeo.setAttribute("aSpeed", new THREE.BufferAttribute(twinSpeed, 1));
 const twinMat = makeMaterial(coarse ? 0.06 : 0.04, 0);
-(twinMat.uniforms.uC0!.value as THREE.Color).set("#9fb4ff");
-(twinMat.uniforms.uC1!.value as THREE.Color).set("#ffffff");
-(twinMat.uniforms.uC2!.value as THREE.Color).set("#ffffff");
+// twins stay pale white whatever the palette, so they stand out
+(twinMat.uniforms.uFrom!.value as THREE.Color).set("#ffffff");
+(twinMat.uniforms.uTo!.value as THREE.Color).set("#ffffff");
 const twinPoints = new THREE.Points(twinGeo, twinMat);
 twinPoints.frustumCulled = false;
 scene.add(twinPoints);
 
-function applyPalette() {
+
+// a random switch moment per particle for the speckle blend
+geo.setAttribute("aRand", new THREE.BufferAttribute(Float32Array.from({ length: N }, () => Math.random()), 1));
+twinGeo.setAttribute("aRand", new THREE.BufferAttribute(new Float32Array(TWIN_MAX), 1));
+
+const palCols = COLOURS.map((c) => new THREE.Color(c.hex));
+let rainbowEpoch = performance.now();
+let pickAt = -1e9;
+const pickFrom = new THREE.Color();
+const uFrom = mat.uniforms.uFrom!.value as THREE.Color;
+const uTo = mat.uniforms.uTo!.value as THREE.Color;
+const uWave = mat.uniforms.uWave!;
+
+/** Sets the colour uniforms for this moment. */
+function colourFrame(ms: number) {
   const p = PALETTES[paletteIdx]!;
-  (mat.uniforms.uC0!.value as THREE.Color).set(p.c[0]!);
-  (mat.uniforms.uC1!.value as THREE.Color).set(p.c[1]!);
-  (mat.uniforms.uC2!.value as THREE.Color).set(p.c[2]!);
-  mat.uniforms.uRainbow!.value = "rainbow" in p && p.rainbow ? 1 : 0;
-  $("palBtn").title = `Palette: ${p.name} (click to change)`;
+  if (p.hex) { uFrom.set(p.hex); uTo.set(p.hex); uWave.value = 0; }
+  else {
+    const t = ms - rainbowEpoch;
+    const k = Math.floor(t / RAINBOW_STEP_MS);
+    uFrom.copy(palCols[k % 6]!);
+    uTo.copy(palCols[(k + 1) % 6]!);
+    uWave.value = Math.max(0, (t - k * RAINBOW_STEP_MS - (RAINBOW_STEP_MS - WAVE_MS)) / WAVE_MS);
+  }
+  // right after a pick, the chosen colour sweeps in over the old one
+  const pt = (ms - pickAt) / WAVE_MS;
+  if (pt < 1) { uTo.copy(uFrom); uFrom.copy(pickFrom); uWave.value = pt; }
 }
-applyPalette();
+
+const palPop = $("palPop");
+function renderPalette() {
+  const p = PALETTES[paletteIdx]!;
+  $("palDot").style.background = p.hex ?? "";
+  $("palDot").classList.toggle("rainbow", !p.hex);
+  $("palBtn").title = `Colour: ${p.name}`;
+  palPop.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === paletteIdx)));
+}
+function pickPalette(i: number) {
+  const ms = performance.now();
+  // start the sweep from whatever colour most of the shape shows now
+  pickFrom.copy(uWave.value > 0.5 ? uTo : uFrom);
+  paletteIdx = i;
+  pickAt = ms;
+  rainbowEpoch = ms; // Rainbow always starts at red
+  localStorage.setItem("chaos-text:colour", PALETTES[i]!.name);
+  renderPalette();
+}
+PALETTES.forEach((p, i) => {
+  const b = document.createElement("button");
+  b.className = "swatch" + (p.hex ? "" : " rainbow");
+  if (p.hex) b.style.background = p.hex;
+  b.title = p.name;
+  b.setAttribute("aria-label", p.name);
+  b.addEventListener("click", () => { pickPalette(i); palPop.hidden = true; $("palBtn").setAttribute("aria-expanded", "false"); });
+  palPop.append(b);
+});
+renderPalette();
+colourFrame(performance.now());
 
 // ---------- app state ----------
 type Mode = { kind: "text" } | { kind: "shape"; shape: Shape };
@@ -564,14 +620,15 @@ function tickReform() {
 }
 
 $("palBtn").addEventListener("click", () => {
-  paletteIdx = (paletteIdx + 1) % PALETTES.length;
-  localStorage.setItem("chaos-text:palette", String(paletteIdx));
-  applyPalette();
+  palPop.hidden = !palPop.hidden;
+  $("palBtn").setAttribute("aria-expanded", String(!palPop.hidden));
+  if (!palPop.hidden && !eqPanel.hidden) $("eqBtn").click();
 });
 
 const eqPanel = $("eq");
 $("eqBtn").addEventListener("click", () => {
   eqPanel.hidden = !eqPanel.hidden;
+  if (!eqPanel.hidden) { palPop.hidden = true; $("palBtn").setAttribute("aria-expanded", "false"); }
   $("eqBtn").setAttribute("aria-expanded", String(!eqPanel.hidden));
   updatePanel(true);
 });
@@ -707,6 +764,7 @@ function frame() {
   step(dt);
   tickReform();
   tickTour();
+  colourFrame(clockMs());
   if (mode.kind === "text" && !userDragging) {
     // drift the camera back to a straight-on view so the words read
     tmp.copy(camera.position).normalize().multiplyScalar(CAM_DIST);
@@ -737,6 +795,8 @@ const linked = SHAPES.find((sh) => sh.id === new URLSearchParams(location.search
 if (linked) { stopTour(); setShape(linked); }
 if (new URLSearchParams(location.search).has("eq")) $("eqBtn").click();
 (window as unknown as { __chaos: unknown }).__chaos = { get mode() { return mode.kind === "text" ? "text" : mode.shape.id; }, get active() { return active; }, get tourOn() { return tourOn; }, get twins() { return twinCount; }, get params() { return params; }, get taps() { return chaosTaps; }, get text() { return shownText; }, get holding() { return holdUntil > 0; }, get reformIn() { return nextReformAt - clockMs(); }, get tourNextIn() { return tourNextAt - clockMs(); },
+  get colour() { return { name: PALETTES[paletteIdx]!.name, from: "#" + uFrom.getHexString(), to: "#" + uTo.getHexString(), wave: uWave.value as number }; },
+  pickPalette,
   get idle() { return uiEl.classList.contains("idle"); }, goIdle,
   /** test hook: jump the 5-minute clock to "now" */ reformSoon() { nextReformAt = clockMs(); },
   get holdLeft() { return holdUntil ? holdUntil - clockMs() : 0; },
