@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <title>chaos·text: words through strange attractors</title>
+    <meta name="description" content="Type up to 100 characters and watch them dissolve into the Lorenz, Rössler, Halvorsen and Chua attractors and three fractals. Tap to add chaos." />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦋</text></svg>" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Particle animation of your text and chaotic attractors"></canvas>
+
+    <div id="ui">
+      <header>
+        <h1>chaos<span>·</span>text</h1>
+        <div id="tour" role="status">Touring · next shape in <b id="tourSecs">60</b>s<i id="tourBar"></i></div>
+        <div class="tools">
+          <button id="eqBtn" title="Equations and live parameters" aria-expanded="false">∑</button>
+          <button id="palBtn" title="Change palette">◐</button>
+        </div>
+      </header>
+
+      <aside id="eq" hidden>
+        <h2 id="eqName">Lorenz</h2>
+        <ul id="eqLines"></ul>
+        <dl id="eqParams"></dl>
+        <p id="eqNote"></p>
+      </aside>
+
+      <p id="hint">Tap anywhere to add chaos · drag to rotate</p>
+
+      <footer>
+        <div id="chuaCtl" hidden>
+          <label for="scrolls">Scrolls</label>
+          <input id="scrolls" type="range" min="2" max="5" step="1" value="3" />
+          <output id="scrollsOut">3</output>
+        </div>
+        <nav id="shapes" aria-label="Shapes"></nav>
+        <form id="textForm" autocomplete="off">
+          <input id="text" maxlength="100" placeholder="Type up to 100 characters" value="sensitive dependence on initial conditions" aria-label="Your text" />
+          <span id="count">0/100</span>
+          <button id="reform" type="submit">Reform</button>
+        </form>
+      </footer>
+    </div>
+
+    <div id="nogl" hidden>This needs WebGL, which your browser has turned off.</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
