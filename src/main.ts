@@ -64,6 +64,8 @@ const PALETTES = [
   { name: "Ember", c: ["#d2304a", "#ff6a1a", "#fff1b8"] },
   { name: "Aurora", c: ["#2f6bff", "#14c9b5", "#d9ff7a"] },
   { name: "Neon", c: ["#8a4dff", "#f72585", "#7df9ff"] },
+  // the visible spectrum: slow particles red, fast ones violet
+  { name: "Rainbow", c: ["#ff0000", "#00ff00", "#8b00ff"], rainbow: true },
 ];
 let paletteIdx = Number(localStorage.getItem("chaos-text:palette") ?? 0) % PALETTES.length;
 
@@ -82,12 +84,18 @@ const vert = /* glsl */ `
 const frag = /* glsl */ `
   uniform vec3 uC0; uniform vec3 uC1; uniform vec3 uC2;
   uniform float uAlpha;
+  uniform float uRainbow;
   varying float vSpeed;
+  vec3 hue(float h) {
+    return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+  }
   void main() {
     float d = length(gl_PointCoord - 0.5);
     float a = smoothstep(0.5, 0.0, d);
     vec3 col = mix(uC0, uC1, smoothstep(0.0, 0.45, vSpeed));
     col = mix(col, uC2, smoothstep(0.45, 1.0, vSpeed));
+    // red (hue 0) through orange, yellow, green, blue, indigo to violet (hue 0.78)
+    col = mix(col, hue(clamp(vSpeed, 0.0, 1.0) * 0.78), uRainbow);
     gl_FragColor = vec4(col * a * uAlpha, a * uAlpha);
   }`;
 
@@ -99,6 +107,7 @@ function makeMaterial(size: number, alpha: number) {
       uSize: { value: size },
       uScale: { value: 1 },
       uAlpha: { value: alpha },
+      uRainbow: { value: 0 },
       uC0: { value: new THREE.Color() },
       uC1: { value: new THREE.Color() },
       uC2: { value: new THREE.Color() },
@@ -153,6 +162,7 @@ function applyPalette() {
   (mat.uniforms.uC0!.value as THREE.Color).set(p.c[0]!);
   (mat.uniforms.uC1!.value as THREE.Color).set(p.c[1]!);
   (mat.uniforms.uC2!.value as THREE.Color).set(p.c[2]!);
+  mat.uniforms.uRainbow!.value = "rainbow" in p && p.rainbow ? 1 : 0;
   $("palBtn").title = `Palette: ${p.name} (click to change)`;
 }
 applyPalette();
@@ -378,6 +388,8 @@ canvas.addEventListener("pointercancel", (e) => downs.delete(e.pointerId));
 let speedEma = 0.01;
 
 function step(dt: number) {
+  // a frame with no elapsed time would divide by zero below and poison speedEma with NaN for good
+  if (!(dt > 0)) return;
   now += dt;
   const frameScale = Math.min(2.5, dt * 60); // keeps motion speed steady at 30 or 120 fps
   const shape = mode.kind === "shape" ? mode.shape : null;
@@ -644,6 +656,23 @@ function renderTour() {
 }
 
 let hintTimer = window.setTimeout(hideHint, 9000);
+
+// ---------- idle fade: after 10 s with no input the controls fade so the animation is the focus ----------
+const IDLE_MS = 10_000;
+const uiEl = $("ui");
+let idleTimer = 0;
+function wake() {
+  uiEl.classList.remove("idle");
+  clearTimeout(idleTimer);
+  idleTimer = window.setTimeout(goIdle, IDLE_MS);
+}
+function goIdle() {
+  // never hide the box while someone is typing in it
+  if (document.activeElement === textInput) return wake();
+  uiEl.classList.add("idle");
+}
+for (const ev of ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(ev, wake, { passive: true });
+wake();
 function hideHint() {
   clearTimeout(hintTimer);
   $("hint").classList.add("gone");
@@ -708,6 +737,7 @@ const linked = SHAPES.find((sh) => sh.id === new URLSearchParams(location.search
 if (linked) { stopTour(); setShape(linked); }
 if (new URLSearchParams(location.search).has("eq")) $("eqBtn").click();
 (window as unknown as { __chaos: unknown }).__chaos = { get mode() { return mode.kind === "text" ? "text" : mode.shape.id; }, get active() { return active; }, get tourOn() { return tourOn; }, get twins() { return twinCount; }, get params() { return params; }, get taps() { return chaosTaps; }, get text() { return shownText; }, get holding() { return holdUntil > 0; }, get reformIn() { return nextReformAt - clockMs(); }, get tourNextIn() { return tourNextAt - clockMs(); },
+  get idle() { return uiEl.classList.contains("idle"); }, goIdle,
   /** test hook: jump the 5-minute clock to "now" */ reformSoon() { nextReformAt = clockMs(); },
   get holdLeft() { return holdUntil ? holdUntil - clockMs() : 0; },
   /** test hook: end a reform hold now */ endHold() { if (holdUntil) holdUntil = clockMs(); } };

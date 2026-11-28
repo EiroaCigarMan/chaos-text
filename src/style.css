@@ -106,3 +106,9 @@ footer { display: flex; flex-direction: column; gap: 10px; align-items: center; 
   #shapes { justify-content: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) { .ripple { animation-duration: 0.01s; } }
+
+/* idle: after 10 s without input the controls fade away; any input brings them back.
+   While faded they ignore taps, so the first tap lands on the scene instead of a hidden button. */
+#ui > * { transition: opacity 1.2s ease; }
+#ui.idle > * { opacity: 0; pointer-events: none !important; }
+#ui.idle #text, #ui.idle button, #ui.idle input, #ui.idle nav { pointer-events: none; }
