@@ -173,12 +173,33 @@ let active = N; // particles simulated and drawn (lowered if the device struggle
 let now = 0; // seconds
 let tourOn = true;
 let tourIdx = -1;
-let tourNextAt = FIRST_TOUR_MS;
+/** wall-clock ms; tour and reform timing must not slow down with the frame rate */
+const clockMs = () => performance.now();
+let tourNextAt = clockMs() + FIRST_TOUR_MS;
 let scrollCount = 3;
+// every REFORM_MS the particles return to the text and hold it for HOLD_MS
+const REFORM_MS = 5 * 60_000;
+const HOLD_MS = 20_000;
+let nextReformAt = clockMs() + REFORM_MS;
+let holdUntil = 0; // > 0 while an automatic reform is holding the text
+let resumeShape: Shape | null = null;
+let shownText = "";
 
 const textInput = $<HTMLInputElement>("text");
 const params0 = new URLSearchParams(location.search).get("t");
 if (params0) textInput.value = params0.slice(0, MAX_CHARS);
+
+/** typed text wins; an empty box shows a snapshot of the browser's date and time */
+function currentText(): string {
+  const typed = textInput.value.trim();
+  if (typed) return typed;
+  const d = new Date();
+  const day = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  // non-breaking spaces inside "Nov 28," and "11:53 AM" keep each group on one line
+  const glue = (t: string) => t.replace(/(\S) (?=\S)/g, (m, c: string) => (/[,]/.test(c) ? m : `${c}\u00a0`));
+  return `${glue(day)} ${time.replace(/\s/g, "\u00a0")}`.slice(0, MAX_CHARS);
+}
 
 function viewBox() {
   const halfH = CAM_DIST * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
@@ -192,7 +213,8 @@ function shapeRadius() {
 
 function buildText() {
   const { halfW, halfH } = viewBox();
-  const pts = textPoints(textInput.value, N, halfW * 2 * 0.86, halfH * 2 * 0.5, mulberry32(hashString(textInput.value)));
+  shownText = currentText();
+  const pts = textPoints(shownText, N, halfW * 2 * 0.86, halfH * 2 * 0.5, mulberry32(hashString(shownText)));
   for (let k = 0; k < N; k++) {
     const i = perm[k]! * 3;
     textTarget[i] = pts[k * 3]!; textTarget[i + 1] = pts[k * 3 + 1]!; textTarget[i + 2] = pts[k * 3 + 2]!;
@@ -214,7 +236,7 @@ function showText() {
 
 function setShape(shape: Shape) {
   mode = { kind: "shape", shape };
-  rand = mulberry32(hashString(textInput.value) ^ (SHAPES.indexOf(shape) * 7919));
+  rand = mulberry32(hashString(shownText) ^ (SHAPES.indexOf(shape) * 7919));
   if (shape.kind === "flow") {
     params = defaultParams(shape);
     if (shape.id === "chua") Object.assign(params, CHUA_SCROLLS[scrollCount]);
@@ -457,6 +479,7 @@ for (const s of SHAPES) {
   b.setAttribute("aria-pressed", "false");
   b.addEventListener("click", () => {
     stopTour();
+    cancelHold();
     setShape(s);
   });
   shapesNav.appendChild(b);
@@ -484,15 +507,49 @@ textInput.addEventListener("input", () => {
   clearTimeout(typeTimer);
   typeTimer = window.setTimeout(() => {
     showText();
-    if (tourOn) tourNextAt = now * 1000 + 8000;
+    if (tourOn) scheduleTour(clockMs() + 8000);
   }, 500);
 });
 $("textForm").addEventListener("submit", (e) => {
   e.preventDefault();
   textInput.blur();
-  stopTour();
-  showText();
+  reform(false);
 });
+
+/**
+ * Bring the particles back to the text. An automatic reform holds the text for
+ * HOLD_MS and then returns to the shape it left; a manual one stays on the text
+ * until the tour (if on) moves on. Either way the 5-minute clock restarts.
+ */
+function reform(auto: boolean) {
+  const ms = clockMs();
+  const from = mode.kind === "shape" ? mode.shape : null;
+  showText();
+  nextReformAt = ms + REFORM_MS;
+  if (auto) {
+    holdUntil = ms + HOLD_MS;
+    resumeShape = from ?? resumeShape;
+  } else {
+    cancelHold();
+    if (tourOn) scheduleTour(ms + TOUR_MS);
+  }
+}
+function cancelHold() {
+  holdUntil = 0;
+  resumeShape = null;
+}
+function tickReform() {
+  const ms = clockMs();
+  if (holdUntil && ms >= holdUntil) {
+    const back = resumeShape;
+    cancelHold();
+    if (back) {
+      setShape(back);
+      if (tourOn) scheduleTour(ms + TOUR_MS);
+    } else if (tourOn) scheduleTour(ms); // was already on the text: let the tour move on
+  }
+  if (ms >= nextReformAt) reform(true);
+}
 
 $("palBtn").addEventListener("click", () => {
   paletteIdx = (paletteIdx + 1) % PALETTES.length;
@@ -507,6 +564,11 @@ $("eqBtn").addEventListener("click", () => {
   updatePanel(true);
 });
 
+function reformNote() {
+  if (holdUntil) return `back to the shape in ${Math.ceil((holdUntil - clockMs()) / 1000)}s`;
+  const left = Math.max(0, Math.ceil((nextReformAt - clockMs()) / 1000));
+  return `text returns in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
 function updatePanel(force = false) {
   if (eqPanel.hidden && !force) return;
   const name = $("eqName"), lines = $("eqLines"), dl = $("eqParams"), note = $("eqNote");
@@ -514,7 +576,7 @@ function updatePanel(force = false) {
     name.textContent = "Your text";
     lines.innerHTML = "<li>particles rest on the letters</li>";
     dl.innerHTML = "";
-    note.textContent = `${active.toLocaleString()} particles · chaos taps: ${chaosTaps}`;
+    note.textContent = `${active.toLocaleString()} particles · chaos taps: ${chaosTaps} · ${reformNote()}`;
     return;
   }
   const s = mode.shape;
@@ -533,26 +595,52 @@ function updatePanel(force = false) {
     const drift = maps.reduce((acc, mp, j) => acc + mp.m.reduce((a, v, e) => a + Math.abs(v - baseMaps[j]!.m[e]!), 0), 0);
     dl.innerHTML = `<dt>maps</dt><dd>${maps.length}</dd><dt>drift</dt><dd class="${drift > 0 ? "moved" : ""}">${drift.toFixed(3)}</dd>`;
   }
-  note.textContent = `${active.toLocaleString()} particles · chaos taps: ${chaosTaps}${chaosTaps ? " · orange = drifted by your taps" : ""}`;
+  note.textContent = `${active.toLocaleString()} particles · chaos taps: ${chaosTaps} · ${reformNote()}${chaosTaps ? " · orange = drifted by your taps" : ""}`;
 }
 
 // ---------- tour ----------
+const tourBtn = $<HTMLButtonElement>("tourBtn");
+let tourSpan = FIRST_TOUR_MS;
 function stopTour() {
   tourOn = false;
-  $("tour").classList.add("off");
+  renderTour();
 }
+function startTour() {
+  tourOn = true;
+  // continue from the shape on screen, or start at the first one
+  tourIdx = mode.kind === "shape" ? SHAPES.indexOf(mode.shape) : tourIdx;
+  scheduleTour(clockMs() + (mode.kind === "shape" ? TOUR_MS : FIRST_TOUR_MS));
+  renderTour();
+}
+tourBtn.addEventListener("click", () => (tourOn ? stopTour() : startTour()));
+
 function tickTour() {
   if (!tourOn) return;
-  const ms = now * 1000;
-  if (ms >= tourNextAt) {
+  const ms = clockMs();
+  if (holdUntil) {
+    if (tourNextAt < holdUntil) scheduleTour(holdUntil); // the tour waits out a reform hold
+  } else if (ms >= tourNextAt) {
     tourIdx = (tourIdx + 1) % SHAPES.length;
     setShape(SHAPES[tourIdx]!);
-    tourNextAt = ms + TOUR_MS;
+    scheduleTour(ms + TOUR_MS);
+  }
+  renderTour();
+}
+function scheduleTour(atMs: number) {
+  tourNextAt = atMs;
+  tourSpan = Math.max(1, atMs - clockMs());
+}
+function renderTour() {
+  tourBtn.setAttribute("aria-pressed", String(tourOn));
+  const ms = clockMs();
+  if (!tourOn) {
+    $("tourLabel").textContent = "Tour off";
+    $("tourBar").style.width = "0";
+    return;
   }
   const left = Math.max(0, tourNextAt - ms);
-  $("tourSecs").textContent = String(Math.ceil(left / 1000));
-  const span = tourIdx < 0 ? FIRST_TOUR_MS : TOUR_MS;
-  $("tourBar").style.width = `${100 * (1 - left / span)}%`;
+  $("tourLabel").textContent = holdUntil ? "Tour · holding text" : `Tour · next in ${Math.ceil(left / 1000)}s`;
+  $("tourBar").style.width = `${100 * (1 - left / Math.max(1, tourSpan))}%`;
 }
 
 let hintTimer = window.setTimeout(hideHint, 9000);
@@ -588,6 +676,7 @@ const front = new THREE.Vector3(0, 0, CAM_DIST);
 function frame() {
   const dt = Math.min(0.05, clock.getDelta());
   step(dt);
+  tickReform();
   tickTour();
   if (mode.kind === "text" && !userDragging) {
     // drift the camera back to a straight-on view so the words read
@@ -618,5 +707,9 @@ showText();
 const linked = SHAPES.find((sh) => sh.id === new URLSearchParams(location.search).get("shape"));
 if (linked) { stopTour(); setShape(linked); }
 if (new URLSearchParams(location.search).has("eq")) $("eqBtn").click();
-(window as unknown as { __chaos: unknown }).__chaos = { get mode() { return mode.kind === "text" ? "text" : mode.shape.id; }, get active() { return active; }, get tourOn() { return tourOn; }, get twins() { return twinCount; }, get params() { return params; }, get taps() { return chaosTaps; } };
+(window as unknown as { __chaos: unknown }).__chaos = { get mode() { return mode.kind === "text" ? "text" : mode.shape.id; }, get active() { return active; }, get tourOn() { return tourOn; }, get twins() { return twinCount; }, get params() { return params; }, get taps() { return chaosTaps; }, get text() { return shownText; }, get holding() { return holdUntil > 0; }, get reformIn() { return nextReformAt - clockMs(); }, get tourNextIn() { return tourNextAt - clockMs(); },
+  /** test hook: jump the 5-minute clock to "now" */ reformSoon() { nextReformAt = clockMs(); },
+  get holdLeft() { return holdUntil ? holdUntil - clockMs() : 0; },
+  /** test hook: end a reform hold now */ endHold() { if (holdUntil) holdUntil = clockMs(); } };
+renderTour();
 requestAnimationFrame(frame);

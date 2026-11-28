@@ -3,7 +3,8 @@
 export const MAX_CHARS = 100;
 
 export function wrap(text: string, maxPerLine: number): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
+  // break only at plain spaces, so non-breaking spaces keep groups like "11:53 AM" together
+  const words = text.split(/[ \t\n]+/).filter(Boolean);
   const lines: string[] = [];
   let cur = "";
   for (let w of words) {
@@ -31,7 +32,7 @@ export function textPoints(text: string, n: number, boxW: number, boxH: number, 
   let best: string[] = [clean];
   let bestScore = -Infinity;
   // never break inside a word unless the word alone is longer than 14 characters
-  const longestWord = Math.max(...clean.split(/\s+/).map((w) => w.length));
+  const longestWord = Math.max(...clean.split(/[ \t\n]+/).map((w) => w.length));
   for (let per = Math.min(Math.max(4, longestWord), 14); per <= Math.max(4, clean.length); per++) {
     const lines = wrap(clean, per);
     const longest = Math.max(...lines.map((l) => l.length));

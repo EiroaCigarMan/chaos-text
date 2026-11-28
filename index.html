@@ -15,7 +15,7 @@
     <div id="ui">
       <header>
         <h1>chaos<span>·</span>text</h1>
-        <div id="tour" role="status">Touring · next shape in <b id="tourSecs">60</b>s<i id="tourBar"></i></div>
+        <button id="tourBtn" aria-pressed="true" title="Turn the automatic shape tour on or off"><span id="tourLabel">Tour</span><i id="tourBar"></i></button>
         <div class="tools">
           <button id="eqBtn" title="Equations and live parameters" aria-expanded="false">∑</button>
           <button id="palBtn" title="Change palette">◐</button>
@@ -39,7 +39,7 @@
         </div>
         <nav id="shapes" aria-label="Shapes"></nav>
         <form id="textForm" autocomplete="off">
-          <input id="text" maxlength="100" placeholder="Type up to 100 characters" value="sensitive dependence on initial conditions" aria-label="Your text" />
+          <input id="text" maxlength="100" placeholder="Your words, or the date" aria-label="Your text" />
           <span id="count">0/100</span>
           <button id="reform" type="submit">Reform</button>
         </form>
